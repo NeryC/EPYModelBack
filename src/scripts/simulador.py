@@ -15,8 +15,9 @@ Compartimentos del modelo
   I  – Infecciosos      : transmiten activamente la enfermedad.
   C  – Acumulados       : total histórico de infecciones que pasaron por I
                           (estimado: incluye las no reportadas / subregistro).
-  H  – Hospitalizados   : casos que requieren cama general.
-  U  – UCI              : hospitalizados en unidad de cuidados intensivos.
+  H  – Sala general en las ecuaciones. En la serie pública incluye además a
+       los críticos que siguen en sala por falta de cama UCI.
+  U  – Pacientes que necesitan UCI. La serie pública cuenta camas ocupadas.
   F  – Fallecidos       : muertes acumuladas por COVID-19.
   O  – Inmunes/Recuperados: individuos con inmunidad temporal (recuperados + vacunados).
 
@@ -27,7 +28,7 @@ Parámetros epidemiológicos fijos
   gamma         Tasa I→*  (período infeccioso    ~7 días  → 1/7).
   psi           Tasa O→S  (inmunidad dura        ~180 días → 1/180).
   eta           Eficacia de vacuna (90 %).
-  delta_H_to_U  Tasa H→U (tiempo hasta UCI       ~3 días).
+  delta_H_to_U  Tasa H→U (tiempo hasta UCI       ~7 días).
   delta_H_to_F  Tasa H→F (tiempo hasta muerte desde H  ~9 días).
   delta_H_to_O  Tasa H→O (tiempo hasta recuperar desde H ~11 días).
   phi_U_to_F    Tasa U→F (tiempo hasta muerte desde UCI ~11 días).
@@ -74,19 +75,18 @@ Rt: número reproductivo EFECTIVO de cada mes, con transición gradual
   (Antes Rt se multiplicaba por S/N ≈ 0,81: con Rt de 1,0 a 1,3 la epidemia
   decrecía aunque la interfaz dijera que se expande.)
 
-Saturación de UCI (transición suave)
-------------------------------------
-  Cuando U supera las camas disponibles, la mortalidad de H y U sube. Se
-  mantiene el aumento relativo del diseño original (H: 15 % → 25 %, ×5/3;
-  U: 45 % → 50 %, ×10/9) aplicado a las fracciones vigentes. El cambio se
-  modela con una sigmoide de ancho w = max(1, 1 % del umbral) camas:
+Capacidad de UCI
+----------------
+  Los críticos ocupan min(U, camas) camas. El resto permanece en sala y
+  puede ocupar una cama al liberarse. Esta distribución se aplica desde el día 0,
+  incluso si el usuario indica menos camas que las utilizadas en el ajuste.
+  Las admisiones y salidas del estado crítico determinan la duración del desborde.
 
-      s(U) = 1 / (1 + exp(-(U - umbral) / w))      (0 = libre, 1 = saturada)
-      λ_H→F = λ_H→F,libre + s · (λ_H→F,saturada − λ_H→F,libre)   (ídem U→F)
-
-  Con un salto (`if U > umbral`) las ecuaciones son discontinuas: LSODA
-  fallaba en algunos escenarios y devolvía valores sin sentido (~1e300), y
-  cerca del umbral el sistema ni siquiera tiene solución bien definida.
+  Entre los críticos, la fracción de muerte basal se aplica a los que reciben
+  cama y la de saturación a los que esperan. En sala general, la fracción
+  de muerte pasa de la basal a la de saturación en proporción a la demanda
+  crítica sin cubrir. Se conservan los multiplicadores del escenario anterior
+  (H: ×5/3, U: ×10/9). El exceso de riesgo es un supuesto de simulación.
 
 Vacunación limitada por susceptibles
 ------------------------------------
@@ -166,9 +166,6 @@ phi_U_to_O: float = 1.0 / 12.0  # U → Recuperado:        ~12 días
 FACTOR_SATURACION_H_F: float = 0.25 / 0.15
 FACTOR_SATURACION_U_F: float = 0.50 / 0.45
 
-# Ancho relativo de la transición libre → saturada (fracción del umbral, mín. 1 cama)
-ANCHO_SATURACION_RELATIVO: float = 0.01
-
 # Escala de la saturación de la vacunación (personas): con S ≫ K_VACUNA no influye
 K_VACUNA: float = 100.0
 
@@ -243,13 +240,12 @@ def odes(
     """
     S, E, I, C, H, U, F, O = state
 
-    # --- Mortalidad según saturación UCI (transición suave) ---
-    # s = 0 → UCI libre, s = 1 → UCI saturada. tanh evita overflow de exp().
-    ancho = max(1.0, ANCHO_SATURACION_RELATIVO * uci_threshold)
-    s = 0.5 * (1.0 + np.tanh((U - uci_threshold) / (2.0 * ancho)))
+    # U cuenta a todos los críticos. La ponderación equivale a aplicar la
+    # fracción basal a las camas ocupadas y la de saturación al resto de U.
+    sin_cama = (U - uci_threshold) / U if U > uci_threshold else 0.0
     h_f_sat, u_f_sat = fr.saturadas()
-    lam_H_F = fr.lambda_H_to_F + s * (h_f_sat - fr.lambda_H_to_F)
-    lam_U_F = fr.lambda_U_to_F + s * (u_f_sat - fr.lambda_U_to_F)
+    lam_H_F = fr.lambda_H_to_F + sin_cama * (h_f_sat - fr.lambda_H_to_F)
+    lam_U_F = fr.lambda_U_to_F + sin_cama * (u_f_sat - fr.lambda_U_to_F)
     # Fracciones de recuperación: las salidas de H, U e I suman 1
     lam_H_O = 1.0 - fr.lambda_H_to_U - lam_H_F
     lam_U_O = 1.0 - lam_U_F
@@ -507,6 +503,11 @@ def integrar(
 
     solucion_diaria = np.vstack(filas)
     assert solucion_diaria.shape[0] == num_dias, solucion_diaria.shape
+    # Las series públicas cuentan personas por lugar de atención. Las EDO
+    # conservan su estado crítico durante la integración, también entre meses.
+    criticos = solucion_diaria[:, 5]
+    solucion_diaria[:, 4] += np.maximum(criticos - uci_threshold, 0.0)
+    solucion_diaria[:, 5] = np.minimum(criticos, uci_threshold)
     return solucion_diaria
 
 

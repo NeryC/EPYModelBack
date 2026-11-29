@@ -47,7 +47,7 @@ def run(Rt, uci, V, lam):
     return json.loads([l for l in buf.getvalue().splitlines() if l.startswith("{")][-1])
 
 
-def problems(Rt, out):
+def problems(Rt, beds, out):
     found = []
     n = 30 * len(Rt)
     s = {k: [p["value"] for p in out[k]] for k in KEYS}
@@ -63,6 +63,12 @@ def problems(Rt, out):
     for k in ["cumulative", "cumulative_deaths"]:
         if any(b < a - 1e-6 * max(1, abs(a)) for a, b in zip(s[k], s[k][1:])):
             found.append(f"{k}: decrece")
+    if max(s["uci"]) > beds + 1e-6:
+        found.append("la ocupación supera las camas UCI disponibles")
+    overflow0 = max(X0[5] - beds, 0)
+    if (abs(s["uci"][0] - min(X0[5], beds)) > 1e-6
+            or abs(s["hospitalized"][0] - (X0[4] + overflow0)) > 1e-6):
+        found.append("reparto incorrecto de los hospitalizados del primer día")
     tot = [sum(s[k][i] for k in KEYS if k != "cumulative") for i in range(n)]
     if max(abs(t - TOTAL0) for t in tot) / TOTAL0 > 1e-4:
         found.append("no conserva población")
@@ -76,7 +82,7 @@ for Rt, uci, V, lam in itertools.product(RT_SETS, [1, 100, 2500, 5000], [1, 1000
                                           [0.0, 0.002, 0.2, 0.5, 0.99]):
     try:
         out = run(Rt, uci, V, lam)
-        results.append({"params": [Rt, uci, V, lam], "problems": problems(Rt, out),
+        results.append({"params": [Rt, uci, V, lam], "problems": problems(Rt, uci, out),
                         "end_deaths": out["cumulative_deaths"][-1]["value"]})
     except Exception as exc:  # noqa: BLE001
         results.append({"params": [Rt, uci, V, lam], "problems": [f"excepción: {exc}"]})
@@ -94,7 +100,30 @@ def infectious(Rt, day):
 _sim = run([1.0], 100, 1000, round(_avg("lamih"), 3))
 _muertes_dia0 = _sim["cumulative_deaths"][1]["value"] - _sim["cumulative_deaths"][0]["value"]
 
+def values(series, key):
+    return [p["value"] for p in series[key]]
+
+
+base = run([1.2] * 3, 5000, 1000, 0.01)
+scarce = run([1.2] * 3, 50, 1000, 0.01)
+spare = run([1.2] * 3, 4000, 1000, 0.01)
+more_vaccines = run([1.2] * 3, 5000, 5000, 0.01)
+more_hospitalizations = run([1.2] * 3, 5000, 1000, 0.02)
+deficit_day = next(i for i, v in enumerate(values(base, "uci")) if v > 50)
+
 mono = {
+    "sin saturación, más camas no cambian ninguna serie":
+        max(values(base, "uci")) < 4000 and base == spare,
+    "al cruzar capacidad se llenan las camas y después aumentan las muertes":
+        0 < deficit_day < 89 and max(values(scarce, "uci")) == 50
+        and abs(values(scarce, "cumulative_deaths")[deficit_day - 1]
+                - values(base, "cumulative_deaths")[deficit_day - 1]) < 1e-3
+        and values(scarce, "cumulative_deaths")[-1] > values(base, "cumulative_deaths")[-1],
+    "más vacunación reduce infecciones acumuladas":
+        values(more_vaccines, "cumulative")[-1] < values(base, "cumulative")[-1],
+    "mayor fracción de hospitalización aumenta los picos de sala y UCI":
+        all(max(values(more_hospitalizations, k)) > max(values(base, k))
+            for k in ("hospitalized", "uci")),
     "más Rt ⇒ más muertes": deaths([1.5] * 6, 100, 1000, 0.01) > deaths([1.0] * 6, 100, 1000, 0.01),
     "más λ ⇒ más muertes": deaths([1.2] * 6, 100, 1000, 0.05) > deaths([1.2] * 6, 100, 1000, 0.01),
     "más vacunación ⇒ menos muertes": deaths([1.2] * 6, 100, 5000, 0.01) < deaths([1.2] * 6, 100, 1, 0.01),
