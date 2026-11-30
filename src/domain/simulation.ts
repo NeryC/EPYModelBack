@@ -98,7 +98,7 @@ export interface SimulationResults {
   immune: SimulationDataPoint[];
   infectious: SimulationDataPoint[];
   susceptible: SimulationDataPoint[];
-  uci: SimulationDataPoint[];
+  uci: (SimulationDataPoint & { demand?: number })[];
 }
 
 /**

@@ -10,7 +10,7 @@ vi.mock('../../src/infrastructure/processes/simulation-adapter.js', () => ({
     immune: [{ fecha: '2024-01-01', value: 0 }],
     infectious: [{ fecha: '2024-01-01', value: 1 }],
     susceptible: [{ fecha: '2024-01-01', value: 1000 }],
-    uci: [{ fecha: '2024-01-01', value: 0 }],
+    uci: [{ day: 0, value: 1, demand: 2 }],
   }),
   getFirstSimulation: vi.fn(),
 }));
@@ -36,7 +36,7 @@ describe('HTTP response contract (Zod)', () => {
 
     expect(res.status).toBe(200);
     expect(() => ApiResponseSchema.parse(res.body)).not.toThrow();
-    expect(() => SimulationResponseSchema.parse(res.body.data)).not.toThrow();
+    expect(SimulationResponseSchema.parse(res.body.data).uci[0]).toMatchObject({ value: 1, demand: 2 });
   });
 
   it('GET /health response has the documented shape', async () => {
