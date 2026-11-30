@@ -96,11 +96,10 @@ export const SimulationQuerySchema = z.object({
 
 // Response schemas
 export const SimulationDataPointSchema = z.object({
-  fecha: z.string(),
   value: z.number(),
   uncertainty_lower: z.number().optional(),
   uncertainty_upper: z.number().optional(),
-});
+}).and(z.union([z.object({ day: z.number().int().nonnegative() }), z.object({ fecha: z.string() })]));
 
 export const SimulationResponseSchema = z.object({
   cumulative: z.array(SimulationDataPointSchema),
@@ -110,7 +109,7 @@ export const SimulationResponseSchema = z.object({
   immune: z.array(SimulationDataPointSchema),
   infectious: z.array(SimulationDataPointSchema),
   susceptible: z.array(SimulationDataPointSchema),
-  uci: z.array(SimulationDataPointSchema),
+  uci: z.array(SimulationDataPointSchema.and(z.object({ demand: z.number().nonnegative().optional() }))),
 });
 
 // API response wrapper schema

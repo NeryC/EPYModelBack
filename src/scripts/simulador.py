@@ -428,6 +428,7 @@ def integrar(
     lam_I_to_H: float,
     fr: Fracciones,
     betas: list[float] | None = None,
+    demanda_uci: list[float] | None = None,
 ) -> np.ndarray:
     """
     Integra el modelo y devuelve el estado en cada día entero: matriz
@@ -506,6 +507,8 @@ def integrar(
     # Las series públicas cuentan personas por lugar de atención. Las EDO
     # conservan su estado crítico durante la integración, también entre meses.
     criticos = solucion_diaria[:, 5]
+    if demanda_uci is not None:
+        demanda_uci.extend(criticos.tolist())
     solucion_diaria[:, 4] += np.maximum(criticos - uci_threshold, 0.0)
     solucion_diaria[:, 5] = np.minimum(criticos, uci_threshold)
     return solucion_diaria
@@ -566,7 +569,9 @@ def main(params: list[str]) -> None:
 
     # --- Integración numérica (ver integrar(): mesetas por mes y transiciones graduales) ---
     try:
-        solucion_diaria = integrar(x0, Rt, uci_threshold, V_filtered, lam_I_to_H, fr)
+        demanda_uci: list[float] = []
+        solucion_diaria = integrar(x0, Rt, uci_threshold, V_filtered, lam_I_to_H, fr,
+                                   demanda_uci=demanda_uci)
     finally:
         if saved_fd is not None and stdout_fd is not None:
             os.dup2(saved_fd, stdout_fd)
@@ -589,7 +594,10 @@ def main(params: list[str]) -> None:
         "infectious":        _serie(2),  # I – Infecciosos activos
         "cumulative":        _serie(3),  # C – Casos acumulados (incluye no reportados)
         "hospitalized":      _serie(4),  # H – Hospitalizados generales
-        "uci":               _serie(5),  # U – UCI
+        "uci": [
+            {"day": dia, "value": float(solucion_diaria[dia, 5]), "demand": demanda}
+            for dia, demanda in enumerate(demanda_uci)
+        ],
         "cumulative_deaths": _serie(6),  # F – Fallecidos acumulados
         "immune":            _serie(7),  # O – Inmunes/Recuperados
     }

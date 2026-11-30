@@ -65,6 +65,13 @@ def problems(Rt, beds, out):
             found.append(f"{k}: decrece")
     if max(s["uci"]) > beds + 1e-6:
         found.append("la ocupación supera las camas UCI disponibles")
+    for point, ward in zip(out["uci"], s["hospitalized"]):
+        demand, occupied = point["demand"], point["value"]
+        if (not math.isfinite(demand) or demand < -1e-6
+                or abs(occupied - min(demand, beds)) > 1e-6
+                or demand - occupied > ward + 1e-6):
+            found.append(f"día {point['day']}: demanda, ocupación y espera incompatibles")
+            break
     overflow0 = max(X0[5] - beds, 0)
     if (abs(s["uci"][0] - min(X0[5], beds)) > 1e-6
             or abs(s["hospitalized"][0] - (X0[4] + overflow0)) > 1e-6):
