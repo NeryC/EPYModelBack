@@ -119,6 +119,13 @@ more_hospitalizations = run([1.2] * 3, 5000, 1000, 0.02)
 deficit_day = next(i for i, v in enumerate(values(base, "uci")) if v > 50)
 
 mono = {
+    "la espera UCI aparece solo cuando la demanda supera las camas":
+        any(p["demand"] > p["value"] for p in scarce["uci"])
+        and all(p["demand"] == p["value"] for p in spare["uci"]),
+    "con mayor vacunación aumenta la inmunidad inicial y baja el pico infeccioso":
+        values(more_vaccines, "immune")[1] > values(base, "immune")[1]
+        and values(more_vaccines, "susceptible")[1] < values(base, "susceptible")[1]
+        and max(values(more_vaccines, "infectious")) < max(values(base, "infectious")),
     "sin saturación, más camas no cambian ninguna serie":
         max(values(base, "uci")) < 4000 and base == spare,
     "al cruzar capacidad se llenan las camas y después aumentan las muertes":
